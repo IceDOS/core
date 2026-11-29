@@ -202,51 +202,34 @@ rec {
     { name, frozen }:
     lib.elem name frozen || lib.elem "${name}_source" frozen;
 
-  # Where a cache-controlled input's rev comes from, in precedence order:
-  # frozen (--update-except) > live unpin entry > cache rev > locked rev > the
-  # author's ref. `source` keeps the url shape right: "lock"/"ref" may already
-  # be a pre-formed suffix, "unpin"/"cache" are bare revs.
-  #
-  # An unpin only applies to an input the cache still pins (`cacheRev != ""`,
-  # i.e. the name is in genflake's `cacheUnpinInfo`); the orchestrator prunes
-  # everything else from the file, so a stale entry pins nothing here.
-  _cacheRevChoice =
+  # Url of a cache-controlled input: frozen lock > live unpin > cache rev > lock
+  # > `fallback`. An unpin applies only while the cache still pins the input.
+  _cacheRevUrl =
     {
       name,
       unpins,
       frozen,
+      baseUrl,
       lockRev ? "",
       cacheRev ? "",
-      inlineRef ? "",
+      fallback,
     }:
     let
       unpinRev = _cacheUnpinRev { inherit name unpins; };
+      # The lock rev is a pre-formed suffix (`/<rev>`, `?rev=`, `?narHash=`).
+      fromLock = _appendRevSuffix baseUrl lockRev;
+      withRev = rev: _appendRev { inherit baseUrl rev; };
     in
     if frozen && lockRev != "" then
-      {
-        source = "lock";
-        rev = lockRev;
-      }
+      fromLock
     else if unpinRev != "" && cacheRev != "" then
-      {
-        source = "unpin";
-        rev = unpinRev;
-      }
+      withRev unpinRev
     else if cacheRev != "" then
-      {
-        source = "cache";
-        rev = cacheRev;
-      }
+      withRev cacheRev
     else if lockRev != "" then
-      {
-        source = "lock";
-        rev = lockRev;
-      }
+      fromLock
     else
-      {
-        source = "ref";
-        rev = inlineRef;
-      };
+      fallback;
 
   # Repo urls from --update-repos-select; empty when unset.
   _selectedRepos =

@@ -1905,136 +1905,120 @@ in
     }
   );
 
-  # --- _cacheRevChoice (cache-unpin rev precedence, inputs.nix) -----------
-  revChoiceFrozenWins =
-    expectEq
-      {
-        source = "lock";
-        rev = "/aaaa";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins.nixpkgs = {
-            rev = "bbbb";
-            lastModified = 10;
-          };
-          frozen = true;
-          lockRev = "/aaaa";
-          cacheRev = "cccc";
-          inlineRef = "main";
-        }
-      );
-
-  revChoiceUnpinBeatsCacheAndLock =
-    expectEq
-      {
-        source = "unpin";
+  # --- _cacheRevUrl (cache-unpin rev precedence, inputs.nix) --------------
+  revUrlFrozenWins = expectEq "github:o/r/aaaa" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins.x = {
         rev = "bbbb";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins.nixpkgs = {
-            rev = "bbbb";
-            lastModified = 10;
-          };
-          frozen = false;
-          lockRev = "/aaaa";
-          cacheRev = "cccc";
-          inlineRef = "main";
-        }
-      );
+        lastModified = 10;
+      };
+      frozen = true;
+      baseUrl = "github:o/r";
+      lockRev = "/aaaa";
+      cacheRev = "cccc";
+      fallback = "github:o/r/main";
+    }
+  );
 
-  revChoiceCacheBeatsLock =
-    expectEq
-      {
-        source = "cache";
-        rev = "cccc";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins = { };
-          frozen = false;
-          lockRev = "/aaaa";
-          cacheRev = "cccc";
-          inlineRef = "main";
-        }
-      );
+  revUrlUnpinBeatsCacheAndLock = expectEq "github:o/r/bbbb" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins.x = {
+        rev = "bbbb";
+        lastModified = 10;
+      };
+      frozen = false;
+      baseUrl = "github:o/r";
+      lockRev = "/aaaa";
+      cacheRev = "cccc";
+      fallback = "github:o/r/main";
+    }
+  );
 
-  revChoiceLockWithoutPin =
-    expectEq
-      {
-        source = "lock";
-        rev = "/aaaa";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins = { };
-          frozen = false;
-          lockRev = "/aaaa";
-          cacheRev = "";
-          inlineRef = "main";
-        }
-      );
+  revUrlCacheBeatsLock = expectEq "github:o/r/cccc" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins = { };
+      frozen = false;
+      baseUrl = "github:o/r";
+      lockRev = "/aaaa";
+      cacheRev = "cccc";
+      fallback = "github:o/r/main";
+    }
+  );
 
-  revChoiceAuthorRefLast =
-    expectEq
-      {
-        source = "ref";
-        rev = "main";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins = { };
-          frozen = false;
-          lockRev = "";
-          cacheRev = "";
-          inlineRef = "main";
-        }
-      );
+  # The lock rev is a pre-formed suffix: a query one joins the existing query.
+  revUrlLockSuffixWithoutPin = expectEq "github:o/r?dir=sub&narHash=sha256-x" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins = { };
+      frozen = false;
+      baseUrl = "github:o/r?dir=sub";
+      lockRev = "?narHash=sha256-x";
+      fallback = "github:o/r/main";
+    }
+  );
+
+  revUrlFallbackLast = expectEq "github:o/r/main" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins = { };
+      frozen = false;
+      baseUrl = "github:o/r";
+      fallback = "github:o/r/main";
+    }
+  );
 
   # Frozen without a locked rev has nothing to keep, so the unpin still applies.
-  revChoiceFrozenUnlockedFallsThrough =
-    expectEq
-      {
-        source = "unpin";
-        rev = "bbbb";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins.nixpkgs = "bbbb";
-          frozen = true;
-          lockRev = "";
-          cacheRev = "cccc";
-        }
-      );
+  revUrlFrozenUnlockedFallsThrough = expectEq "github:o/r/bbbb" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins.x = "bbbb";
+      frozen = true;
+      baseUrl = "github:o/r";
+      cacheRev = "cccc";
+      fallback = null;
+    }
+  );
 
   # An unpin on an input the cache no longer pins pins nothing: the orchestrator
   # prunes it, and Nix would otherwise bake a rev nothing checks.
-  revChoiceUnpinIgnoredWhenNotPinned =
-    expectEq
-      {
-        source = "lock";
-        rev = "/aaaa";
-      }
-      (
-        helpers._cacheRevChoice {
-          name = "nixpkgs";
-          unpins.nixpkgs = {
-            rev = "bbbb";
-            lastModified = 10;
-          };
-          frozen = false;
-          lockRev = "/aaaa";
-          cacheRev = "";
-          inlineRef = "main";
-        }
-      );
+  revUrlUnpinIgnoredWhenNotPinned = expectEq "github:o/r/aaaa" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins.x = {
+        rev = "bbbb";
+        lastModified = 10;
+      };
+      frozen = false;
+      baseUrl = "github:o/r";
+      lockRev = "/aaaa";
+      fallback = "github:o/r/main";
+    }
+  );
+
+  # Unpatched leaves pass no lock rev and a null fallback: untracked keeps the declaration.
+  revUrlUnpatchedUntracked = expectEq null (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins = { };
+      frozen = false;
+      baseUrl = "github:o/r";
+      fallback = null;
+    }
+  );
+
+  revUrlUnpatchedCachePin = expectEq "github:o/r/cccc" (
+    helpers._cacheRevUrl {
+      name = "x";
+      unpins = { };
+      frozen = false;
+      baseUrl = "github:o/r";
+      cacheRev = "cccc";
+      fallback = null;
+    }
+  );
 
   # --- _unpinLatestUrl (cache-unpin "latest", inputs.nix) -----------------
   unpinLatestUrlNoRef = expectEq "github:o/r" (helpers._unpinLatestUrl "github:o/r");

@@ -511,45 +511,36 @@ let
                 else
                   _cacheEntry.rev;
 
-              # Live unpin rev (--unpin), "" when the input is not unpinned.
-              _cacheUnpinRev = icedosLib._cacheUnpinRev {
-                name = _leafName;
-                unpins = _cacheUnpins;
-              };
-
               # `--update-except` freezes either spelling of a patched input.
               _leafFrozen = icedosLib._leafFrozen {
                 name = _leafName;
                 frozen = icedosLib._frozenInputs;
               };
 
-              # frozen > live unpin > cache rev > locked rev > author's ref. The
-              # cache pin outranking the lock is what hands an input back after
-              # its unpin expires: the lock then still holds the unpinned rev.
-              _patchSrcChoice = icedosLib._cacheRevChoice {
+              # The cache pin outranks the lock so an expired unpin hands the input
+              # back; the lock still holds the unpinned rev then.
+              _patchSrcUrl = icedosLib._cacheRevUrl {
                 name = _leafName;
                 unpins = _cacheUnpins;
                 frozen = _leafFrozen;
+                inherit (_patchSrcParsed) baseUrl;
                 lockRev = _patchSrcLockRev;
                 cacheRev = _cachePin;
-                inlineRef = _patchSrcInlineRef;
+                fallback = icedosLib._appendRev {
+                  inherit (_patchSrcParsed) baseUrl;
+                  rev = _patchSrcInlineRef;
+                };
               };
 
-              # Unpatched inputs have no `_source` lock rev, so they keep baking
-              # the cache pin; a live unpin overrides it unless frozen or the
-              # cache dropped the input.
-              _leafPinRev =
-                if !_leafFrozen && _cachePin != "" && _cacheUnpinRev != "" then _cacheUnpinRev else _cachePin;
-
-              # Only the lock hands back a pre-formed suffix, the rest are bare revs.
-              _patchSrcUrl =
-                if _patchSrcChoice.source == "lock" then
-                  icedosLib._appendRevSuffix _patchSrcParsed.baseUrl _patchSrcChoice.rev
-                else
-                  icedosLib._appendRev {
-                    inherit (_patchSrcParsed) baseUrl;
-                    rev = _patchSrcChoice.rev;
-                  };
+              # Unpatched inputs have no `_source` lock rev; null keeps the declaration.
+              _leafPinUrl = icedosLib._cacheRevUrl {
+                name = _leafName;
+                unpins = _cacheUnpins;
+                frozen = _leafFrozen;
+                inherit (_patchSrcParsed) baseUrl;
+                cacheRev = _cachePin;
+                fallback = null;
+              };
 
               patchedInputSource = _mkPatchedSource {
                 name = "${subFlakeName}-${i}-patched";
@@ -579,17 +570,7 @@ let
                   [
                     {
                       name = i;
-                      value =
-                        if _leafPinRev == "" then
-                          decl
-                        else
-                          decl
-                          // {
-                            url = icedosLib._appendRev {
-                              inherit (_patchSrcParsed) baseUrl;
-                              rev = _leafPinRev;
-                            };
-                          };
+                      value = if _leafPinUrl == null then decl else decl // { url = _leafPinUrl; };
                     }
                   ];
 
