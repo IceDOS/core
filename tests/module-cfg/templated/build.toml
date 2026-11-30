@@ -1,0 +1,7 @@
+# Example config fragment, NOT defaults: it lists the repo.
+[[icedos.repositories]]
+url = "github:test/repo"
+modules = ["templated"]
+
+[icedos.test.gated]
+extra = false

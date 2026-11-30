@@ -99,21 +99,22 @@ let
       # The needle arg is documentation of the expected message fragment.
       "ok";
 
-  # --- icedosLib.hasModule (scan.nix) ------------------------------------
-  # Only the members hasModule forces are stubbed, with real semantics.
-  hasModule =
-    (import ../lib/scan.nix {
-      inherit lib;
-      self = "";
-      icedosLib = {
-        generateAttrPath = throw "stub: generateAttrPath";
-        abortIf = condition: message: if condition then throw message else true;
-        ICEDOS_STAGE = "";
-        ICEDOS_STATE_DIR = "";
-        INPUTS_PREFIX = "";
-        stringStartsWith = prefix: str: lib.hasPrefix prefix str;
-      };
-    }).hasModule;
+  # --- icedosLib.hasModule / systemd.* (scan.nix) ------------------------
+  # Only the members these force are stubbed, with real semantics.
+  scanLib = import ../lib/scan.nix {
+    inherit lib;
+    self = "";
+    icedosLib = {
+      generateAttrPath = throw "stub: generateAttrPath";
+      abortIf = condition: message: if condition then throw message else true;
+      ICEDOS_STAGE = "";
+      ICEDOS_STATE_DIR = "";
+      INPUTS_PREFIX = "";
+      stringStartsWith = prefix: str: lib.hasPrefix prefix str;
+    };
+  };
+  hasModule = scanLib.hasModule;
+  desktopSessionTargets = scanLib.desktopSessionTargets;
 
   # --- _mergeModuleLibs (icedos.nix) -------------------------------------
   # Stubbed base lib; only `_mergeModuleLibs` is forced (the rest is lazy).
@@ -238,6 +239,70 @@ let
     meta = { inherit name; };
     lib = contrib;
   };
+
+  # --- `loaded` view fixtures (function-form `dependencies`/`inputs`) -------
+  loadedRepo = "github:test/loaded";
+
+  # `fetchUrl` stands in for an `overrideUrl`: the key stays the original url.
+  loadedGate = {
+    _repoInfo = {
+      url = "github:test/loaded";
+      fetchUrl = "path:/override";
+    };
+    _sourceFile = "loaded/gate.nix";
+    meta = {
+      name = "gate";
+      dependencies =
+        view:
+        [ { modules = [ "early" ]; } ]
+        ++ lib.optionals (view ? "github:test/loaded/early") [ { modules = [ "late" ]; } ];
+    };
+    inputs =
+      view:
+      {
+        input-a = {
+          url = "path:/input-a";
+          flake = false;
+        };
+      }
+      // lib.optionalAttrs (view ? "github:test/loaded/early") {
+        input-b = {
+          url = "path:/input-b";
+          flake = false;
+        };
+      };
+  };
+
+  loadedEarly = {
+    _repoInfo = {
+      url = "github:test/loaded";
+    };
+    meta = {
+      name = "early";
+    };
+  };
+
+  loadedLate = {
+    _repoInfo = {
+      url = "github:test/loaded";
+    };
+    meta = {
+      name = "late";
+    };
+  };
+
+  loadedKeyOf = m: "${m._repoInfo.url}/${m.meta.name}";
+
+  loadedDepNames =
+    icedos': view: mod:
+    map (d: d.modules) (
+      icedos'._getModuleDependencies {
+        inherit mod;
+        loaded = view;
+        fetchDependencies = true;
+        fetchOptionalDependencies = false;
+      }
+    );
 
   fakeConfig = loaded: { icedos.system.loadedModules = loaded; };
   loaded = {
@@ -2339,6 +2404,37 @@ in
   hasModuleEmptyLoadedMalformed = expectThrow (hasModule {
     config = fakeConfig { };
   });
+
+  # --- desktopSessionTargets (scan.nix) --------------------------------
+
+  # No DE repo loaded -> no targets (graphical-session.target covers it).
+  desktopSessionTargetsNone = expectOk (desktopSessionTargets (fakeConfig { }) == [ ]);
+  # desktop#default is not a DE repo -> still nothing.
+  desktopSessionTargetsDesktopOnly = expectOk (desktopSessionTargets (fakeConfig loaded) == [ ]);
+  # kde#default -> plasma target.
+  desktopSessionTargetsKde = expectOk (
+    desktopSessionTargets (fakeConfig {
+      "github:icedos/kde" = [ "default" ];
+    }) == [ "plasma-workspace-wayland.target" ]
+  );
+  # Order is fixed (cosmic, gnome, hyprland, kde), whatever the load order.
+  desktopSessionTargetsMulti = expectOk (
+    desktopSessionTargets (fakeConfig {
+      "github:icedos/kde" = [ "default" ];
+      "github:icedos/gnome" = [ "default" ];
+      "github:icedos/cosmic" = [ "default" ];
+    }) == [
+      "cosmic-session.target"
+      "gnome-session.target"
+      "plasma-workspace-wayland.target"
+    ]
+  );
+  # A DE repo without its `default` module loaded does not count.
+  desktopSessionTargetsNonDefault = expectOk (
+    desktopSessionTargets (fakeConfig {
+      "github:icedos/kde" = [ "panel" ];
+    }) == [ ]
+  );
 
   mergeHappy = expectOk (
     (merge [
@@ -4604,6 +4700,261 @@ in
       && lib.strings.hasInfix "icedos-hook-rootPostGc-0" (gcScript hookEval)
       && !lib.strings.hasInfix "icedos-hook-root" (gcScript defaultEval)
     );
+  # --- sibling *.toml defaults: config.toml + list templates ---------------
+  moduleCfgTemplateSilent = expectOk (
+    let
+      cfg = import ../lib/config/module-config.nix {
+        config = { };
+        file = ./module-cfg/templated/icedos.nix;
+        inherit lib;
+      };
+    in
+    cfg.test.gated.extra == true && !(cfg.test ? items)
+  );
+
+  moduleCfgTemplateFilled =
+    expectEq
+      [
+        {
+          name = "a";
+          comment = "from-template";
+          enabled = true;
+        }
+      ]
+      (
+        (import ../lib/config/module-config.nix {
+          config = {
+            test.items = [ { name = "a"; } ];
+          };
+          file = ./module-cfg/templated/icedos.nix;
+          inherit lib;
+        }).test.items
+      );
+
+  # build.toml lists a repo (`repositories`), so it is an example fragment: ignored.
+  moduleCfgBuildFragmentIgnored = expectOk (
+    let
+      cfg = import ../lib/config/module-config.nix {
+        config = { };
+        file = ./module-cfg/templated/icedos.nix;
+        inherit lib;
+      };
+    in
+    !(cfg ? repositories) && cfg.test.gated.extra == true
+  );
+
+  # A sibling TOML with no `icedos` root is not a defaults file.
+  moduleCfgNoIcedosRootIgnored = expectOk (
+    !(
+      (import ../lib/config/module-config.nix {
+        config = { };
+        file = ./module-cfg/templated/icedos.nix;
+        inherit lib;
+      })
+        ? title
+    )
+  );
+
+  # Only a template TOML, no config.toml: `cfg` is just the user config.
+  moduleCfgTemplateOnly = expectEq { test.other = 1; } (
+    import ../lib/config/module-config.nix {
+      config = {
+        test.other = 1;
+      };
+      file = ./module-cfg/template-only/icedos.nix;
+      inherit lib;
+    }
+  );
+
+  # config.toml is never a list template: a module whose whole default is one
+  # `[[icedos.test.items]]` item keeps that list in `cfg` while the user is silent.
+  moduleCfgConfigTomlSingleItem =
+    expectEq
+      [
+        {
+          name = "only";
+          comment = "from-config-toml";
+        }
+      ]
+      (
+        (import ../lib/config/module-config.nix {
+          config = { };
+          file = ./module-cfg/single-item/icedos.nix;
+          inherit lib;
+        }).test.items
+      );
+
+  # --- `cfg` import arg (lib/config/module-config.nix) ----------------------
+  # Sibling config.toml defaults `test.gated = true`; the user config wins.
+  moduleCfgDefault = expectEq true (
+    (import ../lib/config/module-config.nix {
+      config = {
+        users.ice = { };
+      };
+      file = ./module-cfg/gated/icedos.nix;
+      inherit lib;
+    }).test.gated
+  );
+
+  moduleCfgUserOff = expectEq false (
+    (import ../lib/config/module-config.nix {
+      config = {
+        test.gated = false;
+      };
+      file = ./module-cfg/gated/icedos.nix;
+      inherit lib;
+    }).test.gated
+  );
+
+  moduleCfgGatedInput = expectOk (
+    let
+      icedos' = mkIcedos { };
+      mod = lib.findFirst (m: m.meta.name == "gated") null (
+        icedos'._loadModulesFromRepo {
+          url = "github:test/cfg";
+          files = [ ./module-cfg/gated/icedos.nix ];
+        }
+      );
+      subs = icedos'._getModuleInputs [ mod ];
+      deps = icedos'._getModuleDependencies {
+        inherit mod;
+        fetchDependencies = true;
+        fetchOptionalDependencies = false;
+      };
+    in
+    lib.length subs == 1
+    && (builtins.head subs).subFlakeName == "icedos-github_test_cfg-gated"
+    && lib.strings.hasInfix "github:test/heavy" (builtins.head subs).text
+    && map (d: d.modules) deps == [ [ "dep" ] ]
+  );
+
+  moduleCfgGatedOffByUser = expectOk (
+    let
+      icedos' = mkIcedos { test.gated = false; };
+      mod = lib.findFirst (m: m.meta.name == "gated") null (
+        icedos'._loadModulesFromRepo {
+          url = "github:test/cfg";
+          files = [ ./module-cfg/gated/icedos.nix ];
+        }
+      );
+    in
+    icedos'._getModuleInputs [ mod ] == [ ]
+    && mod.inputs == { }
+    &&
+      icedos'._getModuleDependencies {
+        inherit mod;
+        fetchDependencies = true;
+        fetchOptionalDependencies = false;
+      } == [ ]
+  );
+
+  # --- `loaded` view: function-form `dependencies`/`inputs` (fixed point) ----
+
+  # Keyed by `_repoInfo.url` in `_getModuleKey` form; `fetchUrl` changes no key.
+  loadedViewKeyForm = expectOk (
+    let
+      icedos' = mkIcedos { };
+      view = icedos'._loadedView [ loadedEarly ];
+    in
+    view == {
+      "github:test/loaded/early" = true;
+    }
+    && icedos'._getModuleKey "github:test/loaded" "early" == "github:test/loaded/early"
+  );
+
+  loadedDependencyGateOff = expectEq [ [ "early" ] ] (
+    let
+      icedos' = mkIcedos { };
+    in
+    loadedDepNames icedos' { } loadedGate
+  );
+
+  # `early` in the view unlocks `late`: the seam the fixed point feeds on.
+  loadedDependencyGateOn =
+    expectEq
+      [
+        [ "early" ]
+        [ "late" ]
+      ]
+      (
+        let
+          icedos' = mkIcedos { };
+        in
+        loadedDepNames icedos' (icedos'._loadedView [ loadedEarly ]) loadedGate
+      );
+
+  # One pass cannot see `late`; the loop reruns and returns the settled pass.
+  loadedFixedPointSettles = expectEq [ "early" "late" ] (
+    let
+      icedos' = mkIcedos { };
+      run = view: {
+        modules = [ loadedEarly ] ++ lib.optional (view ? "github:test/loaded/early") loadedLate;
+      };
+    in
+    map (m: m.meta.name)
+      (icedos'._resolveFixedPoint {
+        inherit run;
+        keyOf = loadedKeyOf;
+      }).modules
+  );
+
+  # A condition that can also remove a module has no least fixed point.
+  loadedFixedPointNonMonotoneThrows = expectThrow (
+    let
+      icedos' = mkIcedos { };
+      run = view: {
+        modules =
+          if view ? "github:test/loaded/early" then
+            [ ]
+          else
+            [
+              loadedEarly
+              loadedLate
+            ];
+      };
+    in
+    map (m: m.meta.name)
+      (icedos'._resolveFixedPoint {
+        inherit run;
+        keyOf = loadedKeyOf;
+      }).modules
+  );
+
+  # Function-form `inputs` gets the same view as `dependencies`.
+  loadedInputGateOff = expectOk (
+    let
+      icedos' = mkIcedos { };
+      subs = icedos'._getModuleInputs [ loadedGate ];
+      text = (builtins.head subs).text;
+    in
+    lib.length subs == 1
+    && lib.strings.hasInfix "/input-a" text
+    && !(lib.strings.hasInfix "input-b" text)
+  );
+
+  # Same modules, different order: the gated input must not change.
+  loadedInputGateOnOrderIndependent = expectOk (
+    let
+      icedos' = mkIcedos { };
+      gateText =
+        modules:
+        (lib.findFirst (s: s.subFlakeName == "icedos-github_test_loaded-gate") null (
+          icedos'._getModuleInputs modules
+        )).text;
+      forward = gateText [
+        loadedGate
+        loadedEarly
+        loadedLate
+      ];
+      backward = gateText [
+        loadedLate
+        loadedEarly
+        loadedGate
+      ];
+    in
+    lib.strings.hasInfix "input-b" forward && forward == backward
+  );
+
   usersOptionValidUser = expectOk ((evalUsersOption "valid").valid.enable == true);
 
   usersOptionInvalidUser = expectThrowMatch (evalUsersOption "invalid") "user(s) invalid not defined in icedos.users";

@@ -71,6 +71,23 @@ rec {
         lib.any inUrl (builtins.attrNames loadedModules)
     );
 
+  # DE session targets of the present repos, for systemd.user.services' After/WantedBy.
+  desktopSessionTargets =
+    config:
+    let
+      present =
+        name:
+        hasModule {
+          inherit config;
+          url = "github:icedos/${name}";
+          modules = [ "default" ];
+        };
+    in
+    optional (present "cosmic") "cosmic-session.target"
+    ++ optional (present "gnome") "gnome-session.target"
+    ++ optional (present "hyprland") "hyprland-session.target"
+    ++ optional (present "kde") "plasma-workspace-wayland.target";
+
   scanModules =
     {
       path,

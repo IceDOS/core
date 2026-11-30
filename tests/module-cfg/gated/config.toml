@@ -1,0 +1,3 @@
+[icedos.test]
+# Fixture default for the `cfg` import arg; the user config overrides it.
+gated = true

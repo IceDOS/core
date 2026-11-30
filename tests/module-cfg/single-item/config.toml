@@ -1,0 +1,6 @@
+# Fixture: config.toml whose only content is one default item of the submodule list
+# `icedos.test.items`. config.toml is never a list template, so that item must survive
+# into `cfg` when the user config says nothing.
+[[icedos.test.items]]
+name = "only"
+comment = "from-config-toml"

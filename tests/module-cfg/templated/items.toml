@@ -1,0 +1,5 @@
+# Per-item defaults for the submodule list `icedos.test.items` (list default is []).
+[[icedos.test.items]]
+name = ""
+comment = "from-template"
+enabled = true
