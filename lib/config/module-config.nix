@@ -28,10 +28,10 @@ let
     ;
 
   dir = dirOf file;
-  tomls = map (n: {
-    inherit n;
-    doc = fromTOML (readFile (dir + "/${n}"));
-  }) (filter (n: hasSuffix ".toml" n) (attrNames (readDir dir)));
+  tomls = map (fileName: {
+    inherit fileName;
+    doc = fromTOML (readFile (dir + "/${fileName}"));
+  }) (filter (hasSuffix ".toml") (attrNames (readDir dir)));
 
   # Defaults files have an `icedos` root but no `repositories`: build*.toml fragments
   # list the repo, so they are example config, not defaults.
@@ -39,15 +39,15 @@ let
     inherit (t.doc) icedos;
     # config.toml holds the module's own option defaults and is never a list template:
     # a lone `[[path]]` item there is the default list, not per-item defaults.
-    template = t.n != "config.toml" && isTemplate t.doc.icedos;
+    template = t.fileName != "config.toml" && isTemplate t.doc.icedos;
   }) (filter (t: t.doc ? icedos && !(t.doc.icedos ? repositories)) tomls);
 
   leaves =
     path: v: if isAttrs v then concatMap (k: leaves (path ++ [ k ]) v.${k}) (attrNames v) else [ v ];
   isItem = v: isList v && length v == 1 && isAttrs (head v);
 
-  # A template file holds only `[[path]]` single-item defaults for a submodule list
-  # (that list's own default is `[ ]`), e.g. samba/shares.toml.
+  # A template holds only `[[path]]` single-item defaults for a submodule list defaulting to `[ ]`,
+  # e.g. the hardware repo's modules/network/samba/shares.toml (defaults for every share).
   isTemplate =
     icedos:
     let

@@ -1724,8 +1724,6 @@ let
           missing = missingModules;
         })) externalResult.modules;
 
-        resolvedModules = deduped;
-
         # Dedupe by (url, name).
         deduped = attrValues (
           listToAttrs (
@@ -1818,7 +1816,7 @@ let
 
         outputs = externalOutputs // {
           # The fixed point's module list, so genflake does not resolve again.
-          inherit resolvedModules;
+          resolvedModules = deduped;
 
           inherit nixosModules loadedModules closureLib;
           # `seq` chain: reaching the generated flake's inputs runs every
