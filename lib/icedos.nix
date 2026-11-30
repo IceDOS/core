@@ -23,8 +23,61 @@ let
     flatten
     ;
 
+  # Per-module `cfg`: sibling config.toml defaults under the raw user config.
+  moduleConfig = import ./config/module-config.nix;
+
   finalIcedosLib = icedosLib // rec {
     repositories = config.repositories or [ ];
+
+    # The set a condition sees: `_getModuleKey` form, `true` per loaded module.
+    _loadedViewKeys =
+      keys:
+      builtins.listToAttrs (
+        map (k: {
+          name = k;
+          value = true;
+        }) keys
+      );
+
+    _loadedView =
+      modules: _loadedViewKeys (map (m: icedosLib._getModuleKey m._repoInfo.url m.meta.name) modules);
+
+    # `inputs` may be a function of the resolved set; force it here, once.
+    _moduleInputs =
+      modules: m:
+      if builtins.isFunction (m.inputs or { }) then m.inputs (_loadedView modules) else (m.inputs or { });
+
+    # Least fixed point: every pass starts from the config root, so order cannot leak in.
+    _resolveFixedPoint =
+      {
+        run,
+        keyOf,
+      }:
+      let
+        # `keyOf` must be the resolver's own, so both sides compare like for like.
+        sig = keys: lib.concatStringsSep " " (lib.sort (a: b: a < b) keys);
+
+        # A positive condition only adds; a repeat without a drop would be a bug.
+        iterate =
+          seen: keys:
+          let
+            result = run (_loadedViewKeys keys);
+
+            next = map keyOf result.modules;
+            dropped = lib.subtractLists next keys;
+            added = lib.subtractLists keys next;
+            signature = sig next;
+          in
+          if added == [ ] && dropped == [ ] then
+            result
+          else if dropped != [ ] then
+            throw "icedos: a `loaded` module condition is not monotone: pass ${sig keys} dropped ${sig dropped} (removed by a loaded-gated condition). Only positive `loaded ? \"<repo url>/<module>\"` checks have a least fixed point."
+          else if lib.elem signature seen then
+            throw "icedos: `loaded` module conditions do not settle: ${signature} repeats."
+          else
+            iterate ([ signature ] ++ seen) next;
+      in
+      iterate [ ] [ ];
 
     # A repo may be listed by several config files, so its per-repo flags fold
     # over every entry; first-wins would tie them to config file name order.
@@ -379,16 +432,17 @@ let
           getFlake
           listToAttrs
           ;
-        modulesWithInputs = filter (m: (m.inputs or { }) != { }) modules;
+        inputsOf = _moduleInputs modules;
+        modulesWithInputs = filter (m: (inputsOf m) != { }) modules;
       in
       map (
         {
           _repoInfo,
-          inputs,
           meta,
           ...
-        }:
+        }@mod:
         let
+          inputs = inputsOf mod;
           subFlakeName = icedosLib.moduleSubFlakeName {
             repo = _repoInfo.url;
             module = meta.name;
@@ -701,28 +755,30 @@ let
     _checkDuplicateModuleInputs =
       modules:
       let
+        inputsOf = _moduleInputs modules;
+
         declared = flatten (
           map (
             m:
             map (i: {
               name = i;
-              url = m.inputs.${i}.url or "";
+              url = (inputsOf m).${i}.url or "";
               # Effective patch set (author + consumer), JSON-encoded so two
               # store-path lists compare structurally.
               patches = builtins.toJSON (
-                (m.inputs.${i}.patches or [ ])
+                ((inputsOf m).${i}.patches or [ ])
                 ++ _resolveConfigPatches (_consumerInputPatches."${m._repoInfo.url}|${m.meta.name}|${i}" or [ ])
               );
               # Rest of the decl (follows, nested overrides, ...): same url but
               # different overrides are still two different nodes, so they collide.
               declJson = builtins.toJSON (
-                removeAttrs m.inputs.${i} [
+                removeAttrs (inputsOf m).${i} [
                   "override"
                   "patches"
                 ]
               );
               declarer = "${m._repoInfo.url}#${m.meta.name}";
-            }) (attrNames (m.inputs or { }))
+            }) (attrNames (inputsOf m))
           ) modules
         );
 
@@ -760,7 +816,8 @@ let
       modules:
       let
         declarer = m: "${m._repoInfo.url}#${m.meta.name}";
-        withSubFlakes = filter (m: (m.inputs or { }) != { }) modules;
+        inputsOf = _moduleInputs modules;
+        withSubFlakes = filter (m: (inputsOf m) != { }) modules;
         groups = lib.groupBy (
           m:
           icedosLib.moduleSubFlakeName {
@@ -1250,6 +1307,10 @@ let
           // import f {
             inherit config lib;
             icedosLib = finalIcedosLib;
+            cfg = moduleConfig {
+              inherit config lib;
+              file = f;
+            };
           }
         ) repo.files;
 
@@ -1286,11 +1347,13 @@ let
       filter (mod: isRequested mod && isNew mod) modules;
 
     # A module's declared dependencies, optionals included per repo config.
+    # `dependencies` may be a function of the loaded view (`resolveFixedPoint`).
     _getModuleDependencies =
       {
         mod,
         fetchDependencies,
         fetchOptionalDependencies,
+        loaded ? { },
       }:
       if !fetchDependencies then
         [ ]
@@ -1300,9 +1363,10 @@ let
 
           # Tagged so a missing dep can later be labelled required vs optional.
           tag = isOptional: map (d: d // { _optional = isOptional; });
-          baseDeps = tag false (meta.dependencies or [ ]);
+          resolve = deps: if builtins.isFunction deps then deps loaded else deps;
+          baseDeps = tag false (resolve (meta.dependencies or [ ]));
           optionalDeps =
-            if fetchOptionalDependencies then tag true (meta.optionalDependencies or [ ]) else [ ];
+            if fetchOptionalDependencies then tag true (resolve (meta.optionalDependencies or [ ])) else [ ];
         in
         baseDeps ++ optionalDeps;
 
@@ -1340,6 +1404,7 @@ let
         existingOverrides ? [ ],
         existingPatches ? { },
         loadOverrides ? false,
+        loaded ? { },
       }:
       let
         inherit (builtins)
@@ -1406,7 +1471,7 @@ let
                   mod:
                   _resolveDependencyEntries {
                     deps = _getModuleDependencies {
-                      inherit mod;
+                      inherit loaded mod;
                       fetchDependencies = repoFetchDeps.${mod._repoInfo.url} or true;
                       fetchOptionalDependencies = repoFetchOptional.${mod._repoInfo.url} or false;
                     };
@@ -1429,6 +1494,8 @@ let
                       existingDeps = allKnownKeys;
                       existingOverrides = overrides;
                       existingPatches = patchesMap;
+                      # Frozen per pass: a module found later counts next pass.
+                      inherit loaded;
                     }
                   else
                     {
@@ -1468,6 +1535,10 @@ let
         imported = import filePath {
           inherit config lib;
           icedosLib = icedosLibValue;
+          cfg = moduleConfig {
+            inherit config lib;
+            file = filePath;
+          };
         };
         relPath = removePrefix "${extraModulesPath}/" filePath;
         fallbackName = unsafeDiscardStringContext (dirOf relPath);
@@ -1632,9 +1703,16 @@ let
           unique
           ;
 
-        externalResult = resolveExternalDependencyRecursively {
-          newDeps = repositories;
-          loadOverrides = true;
+        # The view is the external walk only; config-root extras are imported later.
+        externalResult = _resolveFixedPoint {
+          keyOf = m: icedosLib._getModuleKey m._repoInfo.url m.meta.name;
+          run =
+            view:
+            resolveExternalDependencyRecursively {
+              newDeps = repositories;
+              loadOverrides = true;
+              loaded = view;
+            };
         };
 
         # Fail once, listing every missing reference.
@@ -1645,6 +1723,8 @@ let
           configFiles = import ./config/config-files.nix "${_getConfigFlake}";
           missing = missingModules;
         })) externalResult.modules;
+
+        resolvedModules = deduped;
 
         # Dedupe by (url, name).
         deduped = attrValues (
@@ -1676,6 +1756,10 @@ let
               (import m._sourceFile {
                 inherit config lib;
                 icedosLib = closureLib;
+                cfg = moduleConfig {
+                  inherit config lib;
+                  file = m._sourceFile;
+                };
               })
               // {
                 inherit (m) _repoInfo _sourceFile;
@@ -1733,6 +1817,9 @@ let
         subFlakeReservedNameGuard = _checkSubFlakeReservedNames (deduped ++ flatten extraModulesP2);
 
         outputs = externalOutputs // {
+          # The fixed point's module list, so genflake does not resolve again.
+          inherit resolvedModules;
+
           inherit nixosModules loadedModules closureLib;
           # `seq` chain: reaching the generated flake's inputs runs every
           # genflake-stage guard.

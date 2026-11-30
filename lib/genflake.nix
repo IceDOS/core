@@ -48,7 +48,6 @@ let
     injectIfExists
     mkInputName
     modulesFromConfig
-    resolveExternalDependencyRecursively
     validate
     ;
 
@@ -452,13 +451,17 @@ let
       repos = icedos.repositories or [ ];
 
       # Enabled modules + resolved deps; also how every repo in play is discovered.
-      resolved = resolveExternalDependencyRecursively {
-        newDeps = repos;
-        loadOverrides = true;
+      # Reused from modulesFromConfig: the same fixed point the flake is built from.
+      resolved = {
+        modules = modulesFromConfig.resolvedModules;
       };
 
-      moduleKey = m: "${m._repoInfo.url}/${m.meta.name}";
+      # Same form as the resolver's `_getModuleKey`, so `enabled` cannot drift.
+      moduleKey = m: icedosLib._getModuleKey m._repoInfo.url m.meta.name;
       loadedKeys = map moduleKey resolved.modules;
+
+      # The view a condition saw in the resolver's last pass.
+      loadedView = icedosLib._loadedView resolved.modules;
 
       # `_repoInfo.files` is the complete module list, so disabled siblings surface
       # with no extra fetch. Extra modules (url = "config") carry no `files`.
@@ -486,15 +489,18 @@ let
         acc // { ${baseUrl} = (acc.${baseUrl} or [ ]) ++ (r.modules or [ ]); }
       ) { } repos;
 
-      depEntry = d: { modules = d.modules or [ ]; };
+      # Keep the declared `url` when there is one: it names the repo a dep lives in.
+      depEntry = d: { modules = d.modules or [ ]; } // lib.optionalAttrs (d ? url) { inherit (d) url; };
+      # `dependencies` may be a function of the loaded view; report what it yields.
+      depsOf = deps: map depEntry (if builtins.isFunction deps then deps loadedView else deps);
 
       mkRecord = m: {
         inherit (m.meta) name;
         repo = m._repoInfo.url;
         description = m.meta.description or "";
         source = if m ? _sourceFile then repoRelative m._sourceFile else null;
-        dependencies = map depEntry (m.meta.dependencies or [ ]);
-        optionalDependencies = map depEntry (m.meta.optionalDependencies or [ ]);
+        dependencies = depsOf (m.meta.dependencies or [ ]);
+        optionalDependencies = depsOf (m.meta.optionalDependencies or [ ]);
         enabled = elem (moduleKey m) loadedKeys;
         explicit =
           (m.meta.name == "default") || elem m.meta.name (explicitByRepo.${m._repoInfo.url} or [ ]);

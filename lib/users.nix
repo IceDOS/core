@@ -1,7 +1,5 @@
 {
-  icedosLib,
   lib,
-  self,
   ...
 }:
 
@@ -12,9 +10,9 @@ let
     mapAttrsToList
     ;
 in
-rec {
-  # The accent map / `desktop` / `systemd` namespaces live in the desktop repo's
-  # `lib.nix` (contributed via its `default` module): they are DE-dependent.
+{
+  # The accent map / `desktop` namespaces live in the desktop repo's `lib.nix`
+  # (contributed via its `default` module): they are DE-dependent.
   users = {
     getNormal =
       { users }:
@@ -34,5 +32,4 @@ rec {
 
     mkGroupInjector = group: users: mapAttrs (_: _: { extraGroups = [ group ]; }) users;
   };
-
 }

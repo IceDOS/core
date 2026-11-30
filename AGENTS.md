@@ -281,6 +281,29 @@ Optional module fields:
 - `meta.dependencies = [ { url?; modules = [ … ]; } ];` and `meta.optionalDependencies`
   — other modules this one needs (pulled automatically).
 
+**Conditional `inputs` / `meta.dependencies` go through `cfg`.** Every module file is
+imported with a `cfg` argument: every sibling `*.toml` with an `icedos` root — `config.toml`
+plus per-option templates like `shares.toml`, whose single `[[item]]` only fills fields of
+items the user actually lists — with the raw user config merged on top
+(`lib/config/module-config.nix`), i.e. the same shape as `config`, so
+`lib.optionalAttrs cfg.applications.x.enable { … }` and `lib.optionals` give a gate that
+defaults from `config.toml` and still follows the user. `cfg` holds only the user TOML plus
+your own defaults — values set by `.nix` modules (another module, `mkForce`, `[extraOptions]`
+schema defaults, `icedosLib.hasModule`) do not exist at import time, and lists are the user's
+(replaced, not concatenated as list options are). A gated input is absent from the masked
+`inputs` when its gate is off, so guard the use site (`inputs ? x` / `inputs.x or …`); a gated
+dependency that is off simply does not load. `build*.toml` example fragments are skipped
+because they list `repositories`.
+
+**Conditions on other modules use `loaded`.** `inputs = loaded: …` and
+`meta.dependencies = loaded: …` (also `optionalDependencies`) may be a function of the
+resolved module set; `loaded ? "<repo url>/<module>"` is true once that module is loaded
+(a repo listed with `overrideUrl` keeps its original `url` as the key). The resolver runs
+to a least fixed point, so the answer is config-order independent and a module may gate on
+a module it pulls in itself. Only positive conditions have one: a condition that can also
+remove a module aborts, naming what the pass dropped. `cfg` is for user values, `loaded`
+for module presence; config-root extra modules (`<config>/modules/*.nix`) are outside it.
+
 **Rebuild transactions and lock safety:** Every rebuild runs inside an atomic transaction managed by `build/transaction.py`. Before modifying `config/flake.lock`, `.state/flake.lock`, `.state/flake.nix` or `.state/cache-unpin.json`, the orchestrator takes an exclusive non-blocking flock on `.state/.txn.lock` and backs up the files in `.state/.txn/` with a manifest. A re-exec'd process runs with `ICEDOS_TXN=1` inside the parent's transaction. On failure, interrupt, or error, the transaction rolls back the tracked files byte-for-byte (and deletes any tracked files that did not exist before). If a run fails after the system profile has changed (under `switch`/`boot` where the system profile symlink changed), the transaction commits to keep the configuration matched with the installed generation. `icedos.system.toolset.rebuild.rollbackLocks = false` or `--keep-locks` makes a failed or interrupted run that builds commit instead; `--dry`, `--genflake-only` and `--lock-only` always roll back on failure. If `.state/.txn/` exists from a previous crash/kill, `begin()` warns and restores the files before starting, unless the manifest of the crashed run has `keep_on_failure = true`.
 
 **Frozen inputs and cache pins:** `ICEDOS_FREEZE_INPUTS` passes excluded input names to genflake so frozen inputs keep their locked revs during `--update` or `--update-core`. `cachePinnedInputs` in `genflake.nix` exports root inputs pinned to the binary cache (`nixpkgs`, `home-manager`); updating a pinned input via `--update-state-inputs` updates `icedos/cache-server` in the config lock rather than the state flake. Overlay inputs (`icedos-overlay-*`) are not controlled by genflake and can be updated selectively via `--update-state-inputs`. A cache-pinned **patched** module leaf now follows the cache rev over its locked rev (the cache pin outranks the lock so an expired unpin can hand it back), so the first rebuild after this change moves such a leaf to the current cache rev once; afterwards its lock matches that rev.
