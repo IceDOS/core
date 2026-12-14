@@ -1,7 +1,6 @@
 {
   icedosLib,
   lib,
-  self,
   ...
 }:
 
@@ -23,7 +22,7 @@ let
     sort
     ;
 in
-rec {
+{
   # Dispatcher generator (`icedos` itself and every subcommand with children)
   # plus the per-shell completion generators.
   toolset =

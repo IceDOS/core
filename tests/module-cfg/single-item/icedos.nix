@@ -8,7 +8,7 @@
   options.icedos.test.items =
     icedosLib.mkSubmoduleListOption
       {
-        default = (builtins.fromTOML (builtins.readFile ./config.toml)).icedos.test.items;
+        default = (fromTOML (builtins.readFile ./config.toml)).icedos.test.items;
       }
       {
         name = icedosLib.mkStrOption { default = ""; };

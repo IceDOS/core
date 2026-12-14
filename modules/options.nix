@@ -11,7 +11,6 @@ let
   inherit (icedosLib)
     mkAttrsOfOption
     mkBoolOption
-    mkEitherOption
     mkLinesListOption
     mkLinesOption
     mkListOption

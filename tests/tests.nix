@@ -240,9 +240,6 @@ let
     lib = contrib;
   };
 
-  # --- `loaded` view fixtures (function-form `dependencies`/`inputs`) -------
-  loadedRepo = "github:test/loaded";
-
   # `fetchUrl` stands in for an `overrideUrl`: the key stays the original url.
   loadedGate = {
     _repoInfo = {

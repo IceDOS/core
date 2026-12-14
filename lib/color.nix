@@ -1,11 +1,9 @@
 {
-  icedosLib,
   lib,
-  self,
   ...
 }:
 
-rec {
+{
   color = {
     hexToRgbInts =
       hex:

@@ -3,7 +3,6 @@
   icedosLib,
   inputs,
   lib,
-  self,
   ...
 }:
 
@@ -85,7 +84,7 @@ let
     else
       generateAttrPath pkgs pkgName;
 in
-rec {
+{
   pkgs = rec {
     mapper = pkgs: pkgList: map (resolvePackage pkgs) pkgList;
 

@@ -8,7 +8,7 @@
 
 {
   options.icedos.test.gated = icedosLib.mkBoolOption {
-    default = (builtins.fromTOML (builtins.readFile ./config.toml)).icedos.test.gated;
+    default = (fromTOML (builtins.readFile ./config.toml)).icedos.test.gated;
   };
 
   inputs = lib.optionalAttrs cfg.test.gated {

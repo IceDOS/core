@@ -9,7 +9,7 @@
 {
   options.icedos.test = {
     gated.extra = icedosLib.mkBoolOption {
-      default = (builtins.fromTOML (builtins.readFile ./config.toml)).icedos.test.gated.extra;
+      default = (fromTOML (builtins.readFile ./config.toml)).icedos.test.gated.extra;
     };
     items = icedosLib.mkSubmoduleListOption { default = [ ]; } {
       name = icedosLib.mkStrOption { default = ""; };
